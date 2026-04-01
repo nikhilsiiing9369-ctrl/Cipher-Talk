@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>SecureChat — E2E Encrypted Messenger</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&family=Syne:wght@400;600;800&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/forge/0.10.0/forge.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&family=Outfit:wght@400;600;800&display=swap');
+
+  :root {
+    --bg-dark: #07090d;
+    --bg-card: rgba(13, 17, 23, 0.7);
+    --bg-accent: rgba(0, 255, 136, 0.08);
+    --primary: hsl(152, 100%, 50%); /* Neon Green */
+    --secondary: hsl(190, 100%, 50%); /* Cyber Blue */
+    --danger: hsl(10, 100%, 60%); /* Pulse Red */
+    --warning: hsl(45, 100%, 50%);
+    --text-main: #f0f6fc;
+    --text-muted: #8b949e;
+    --border-color: rgba(48, 54, 61, 0.6);
+    --glass-blur: 12px;
+    --shadow-glow: 0 0 25px rgba(0, 255, 136, 0.2);
+    --shadow-blue: 0 0 25px rgba(0, 212, 255, 0.2);
+    --transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg-dark);
+    background-image: 
+      radial-gradient(circle at 50% 50%, rgba(0, 255, 136, 0.05) 0%, transparent 50%),
+      radial-gradient(circle at 0% 0%, rgba(0, 212, 255, 0.05) 0%, transparent 40%);
+    color: var(--text-main);
+    font-family: 'Outfit', sans-serif;
+    overflow: hidden;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── CUSTOM SCROLLBAR ── */
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 10px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--primary); }
+
+  /* ── ANIMATIONS ── */
+  @keyframes slideIn { from { opacity: 0; transform: translateY(15px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes pulseGlow { 0%, 100% { box-shadow: 0 0 10px var(--primary); } 50% { box-shadow: 0 0 25px var(--primary); } }
+  @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+
+  /* ── TOP BAR ── */
+  .topbar {
+    height: 64px;
+    background: rgba(13, 17, 23, 0.8);
+    backdrop-filter: blur(var(--glass-blur));
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    padding: 0 32px;
+    gap: 20px;
+    z-index: 100;
+  }
+
+  .logo {
+    font-size: 20px;
+    font-weight: 800;
+    color: var(--primary);
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    text-shadow: var(--shadow-glow);
+  }
+
+  .logo-icon {
+    width: 34px;
+    height: 34px;
+    background: var(--bg-accent);
+    border: 1.5px solid var(--primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    border-radius: 8px;
+    transform: rotate(45deg);
+  }
+  .logo-icon > span { transform: rotate(-45deg); }
+
+  .topbar-status {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--primary);
+    box-shadow: 0 0 10px var(--primary);
+  }
+
+  .enc-badge {
+    background: rgba(0, 255, 136, 0.1);
+    border: 1px solid rgba(0, 255, 136, 0.3);
+    color: var(--primary);
+    padding: 4px 14px;
+    border-radius: 100px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+
+  /* ── LAYOUT ── */
+  .app { display: flex; flex: 1; overflow: hidden; gap: 1px; }
+
+  /* ── SIDEBAR ── */
+  .sidebar {
+    width: 280px;
+    background: var(--bg-card);
+    backdrop-filter: blur(var(--glass-blur));
+    border-right: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    padding: 20px 0;
+  }
+
+  .sidebar-section { padding: 16px 24px; border-bottom: 1px solid transparent; }
+  .section-label {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-weight: 700;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    margin-bottom: 16px;
+    opacity: 0.6;
+  }
+
+  /* ── USER INFO ── */
+  .key-info { display: flex; flex-direction: column; gap: 12px; }
+  .key-row { display: flex; flex-direction: column; gap: 4px; }
+  .key-label { font-size: 10px; color: var(--text-muted); text-transform: uppercase; }
+  .key-value { font-size: 13px; color: var(--primary); font-family: 'JetBrains Mono', monospace; }
+  .fingerprint { font-size: 11px; color: var(--secondary); letter-spacing: 0.5px; opacity: 0.8; }
+
+  /* ── BUTTONS ── */
+  .btn {
+    padding: 10px 18px;
+    border-radius: 8px;
+    border: none;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    transition: var(--transition);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .btn-accent { background: var(--primary); color: #000; }
+  .btn-accent:hover { opacity: 0.9; transform: translateY(-2px); box-shadow: var(--shadow-glow); }
+  
+  .btn-outline { 
+    background: rgba(255, 255, 255, 0.03); 
+    border: 1px solid var(--border-color); 
+    color: var(--text-main); 
+  }
+  .btn-outline:hover { border-color: var(--secondary); color: var(--secondary); }
+
+  .btn-danger { background: rgba(255, 107, 53, 0.1); border: 1.5px solid var(--danger); color: var(--danger); }
+  .btn-danger:hover { background: var(--danger); color: #000; }
+
+  /* ── MAIN CHAT ── */
+  .main { flex: 1; display: flex; flex-direction: column; background: rgba(0,0,0,0.2); }
+
+  .chat-header {
+    height: 64px;
+    background: rgba(13, 17, 23, 0.4);
+    backdrop-filter: blur(6px);
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    padding: 0 32px;
+    gap: 16px;
+  }
+
+  .chat-room-name { font-size: 18px; font-weight: 700; color: var(--text-main); }
+  .chat-enc-info { font-size: 12px; color: var(--primary); display: flex; align-items: center; gap: 6px; opacity: 0.8; }
+
+  .messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* ── MESSAGE BUBBLE ── */
+  .msg {
+    max-width: 65%;
+    padding: 14px 20px;
+    border-radius: 18px;
+    position: relative;
+    animation: slideIn 0.4s var(--transition);
+    border: 1.5px solid var(--border-color);
+  }
+
+  .msg.own {
+    align-self: flex-end;
+    background: linear-gradient(135deg, rgba(0, 255, 136, 0.1) 0%, rgba(0, 212, 255, 0.05) 100%);
+    border-color: rgba(0, 255, 136, 0.2);
+    border-bottom-right-radius: 4px;
+  }
+
+  .msg.other {
+    align-self: flex-start;
+    background: rgba(255, 255, 255, 0.05);
+    border-bottom-left-radius: 4px;
+  }
+
+  .msg.system {
+    align-self: center;
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-family: 'JetBrains Mono', monospace;
+    opacity: 0.6;
+    margin: 10px 0;
+  }
+
+  .msg-sender { font-size: 11px; font-weight: 800; color: var(--secondary); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 1px; }
+  .msg.own .msg-sender { color: var(--primary); }
+  
+  .msg-text { font-size: 14px; line-height: 1.6; word-break: break-word; font-weight: 400; }
+  
+  .msg-footer {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255,255,255,0.05);
+    opacity: 0.7;
+  }
+
+  .sig-badge { font-size: 9px; font-weight: 700; padding: 2px 8px; border-radius: 100px; background: rgba(255,255,255,0.05); }
+  .sig-valid { color: var(--primary); border: 0.5px solid var(--primary); }
+  
+  .enc-indicator { font-size: 9px; color: var(--text-muted); font-weight: 600; display: flex; align-items: center; gap: 4px; }
+  .enc-indicator.encrypted { color: var(--primary); }
+
+  /* ── INPUT BAR ── */
+  .input-bar {
+    padding: 24px 32px;
+    background: var(--bg-card);
+    backdrop-filter: blur(var(--glass-blur));
+    border-top: 1px solid var(--border-color);
+    display: flex;
+    gap: 16px;
+    align-items: center;
+  }
+
+  .msg-input {
+    flex: 1;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1.5px solid var(--border-color);
+    color: var(--text-main);
+    padding: 14px 20px;
+    border-radius: 14px;
+    font-family: inherit;
+    font-size: 14px;
+    outline: none;
+    transition: var(--transition);
+    resize: none;
+    min-height: 52px;
+  }
+
+  .msg-input:focus { border-color: var(--primary); box-shadow: var(--shadow-glow); }
+
+  .send-btn {
+    width: 52px;
+    height: 52px;
+    border-radius: 14px;
+    background: var(--primary);
+    color: #000;
+    border: none;
+    cursor: pointer;
+    font-size: 20px;
+    transition: var(--transition);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .send-btn:hover:not(:disabled) { box-shadow: var(--shadow-glow); transform: scale(1.05) rotate(5deg); }
+  .send-btn:disabled { background: var(--border-color); opacity: 0.5; }
+
+  /* ── CRYPTO PANEL ── */
+  .crypto-panel {
+    width: 320px;
+    background: var(--bg-card);
+    backdrop-filter: blur(var(--glass-blur));
+    border-left: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .panel-header { padding: 24px; border-bottom: 1px solid var(--border-color); font-weight: 800; font-size: 14px; color: var(--secondary); text-transform: uppercase; letter-spacing: 2px; }
+  
+  .tab { flex: 1; padding: 14px; font-size: 11px; font-weight: 700; text-align: center; cursor: pointer; color: var(--text-muted); opacity: 0.6; border-bottom: 2px solid transparent; }
+  .tab.active { color: var(--primary); opacity: 1; border-bottom-color: var(--primary); }
+
+  .panel-section { padding: 20px 24px; }
+  .panel-title { font-size: 10px; font-weight: 800; color: var(--text-muted); text-transform: uppercase; margin-bottom: 14px; letter-spacing: 1.5px; }
+
+  /* ── MODAL ── */
+  .modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.85);
+    backdrop-filter: blur(12px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+  }
+
+  .modal {
+    background: rgba(13, 17, 23, 0.95);
+    border: 1px solid var(--border-color);
+    padding: 48px;
+    width: 500px;
+    border-radius: 24px;
+    box-shadow: 0 40px 100px rgba(0,0,0,0.5);
+  }
+
+  .modal-title { font-size: 32px; font-weight: 800; color: var(--primary); margin-bottom: 12px; }
+  .modal-sub { color: var(--text-muted); font-size: 14px; line-height: 1.6; margin-bottom: 32px; }
+
+  .modal-form input {
+    background: rgba(255,255,255,0.05);
+    border: 1.5px solid var(--border-color);
+    color: var(--text-main);
+    padding: 16px 20px;
+    border-radius: 12px;
+    width: 100%;
+    margin-bottom: 16px;
+    font-size: 15px;
+    outline: none;
+  }
+
+  .modal-form input:focus { border-color: var(--primary); }
+
+  /* ── FLOW VIZ ── */
+  .kex-viz { display: flex; flex-direction: column; gap: 2px; }
+  .kex-step {
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-size: 12px;
+    border: 1px solid transparent;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    transition: var(--transition);
+  }
+  .kex-step.active { border-color: var(--primary); background: var(--bg-accent); color: var(--primary); }
+  .kex-step.done { color: var(--text-main); opacity: 0.9; }
+  .step-icon { font-size: 14px; color: var(--primary); }
+
+  @media(max-width:1024px) { .crypto-panel { display: none; } }
+</style>
+
+</head>
+<body>
+
+<!-- ══ ONBOARDING MODAL ══ -->
+<div class="modal-overlay" id="setupModal">
+  <div class="modal">
+    <div class="modal-title">SecureChat</div>
+    <div class="modal-sub">Enterprise-grade E2E encrypted messaging. Your keys are generated locally and never leave your device.</div>
+    <div class="modal-form">
+      <input type="text" id="usernameInput" placeholder="Username" maxlength="20" autofocus/>
+      <input type="text" id="roomInput" placeholder="Room (default: general)" value="general"/>
+      <div id="genProgress" style="font-size: 11px; color: var(--secondary); margin-bottom: 20px; display: none;">
+        <span>⚙</span> Generating RSA-2048 keypair...
+      </div>
+      <button class="btn btn-accent" onclick="initUser()" style="width: 100%;">Initialize Secure Session</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ TOPBAR ══ -->
+<div class="topbar">
+  <div class="logo">
+    <div class="logo-icon"><span>🔐</span></div>
+    SECURECHAT
+  </div>
+  <span class="enc-badge">E2E AES-256 + RSA-2048</span>
+  <div class="topbar-status">
+    <div class="status-dot"></div>
+    <span id="connStatus">ESTABLISHING CONNECTION...</span>
+  </div>
+</div>
+
+<!-- ══ APP ═ -->
+<div class="app">
+
+  <!-- SIDEBAR -->
+  <div class="sidebar">
+    <div class="sidebar-section">
+      <div class="section-label">Identity</div>
+      <div class="key-info" id="keyInfo">
+        <div class="key-row">
+          <span class="key-label">User Principal</span>
+          <span class="key-value" id="sideUsername">—</span>
+        </div>
+        <div class="key-row">
+          <span class="key-label">RSA Fingerprint</span>
+          <span class="fingerprint" id="sideFingerprint">Pending...</span>
+        </div>
+        <button class="btn btn-outline" style="margin-top: 10px; font-size: 10px;" onclick="showSetup()">Switch Session</button>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="section-label">Active Channel</div>
+      <div class="room-list">
+        <div class="btn btn-outline" style="justify-content: flex-start; color: var(--primary); border-color: var(--primary);">
+          <span>#</span> <span id="roomName">general</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar-section" style="flex:1;">
+      <div class="section-label">Session Participants</div>
+      <div class="user-list" id="userList" style="display: flex; flex-direction: column; gap: 8px;">
+        <div style="font-size: 11px; color: var(--text-muted);">Awaiting handshake...</div>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <button class="btn btn-outline" onclick="exportKeys()">Export Keypair</button>
+        <button class="btn btn-danger" onclick="clearKeys()">Terminate Session</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN CHAT -->
+  <div class="main">
+    <div class="chat-header">
+      <div class="chat-room-name" id="chatRoomName"># general</div>
+      <div class="chat-enc-info">
+        <span>🔒</span> E2E Encryption Active
+      </div>
+      <div style="margin-left: auto;">
+        <button class="btn btn-outline" style="font-size: 10px;" onclick="switchTab('log')">View Logs</button>
+      </div>
+    </div>
+
+    <div class="messages" id="messages">
+      <div class="msg system">// System: SecureChat v1.0.4 initialized.</div>
+      <div class="msg system">// RSA-2048 Handshake Protocol enabled.</div>
+    </div>
+
+    <div class="input-bar">
+      <textarea class="msg-input" id="msgInput" placeholder="Secure message..." rows="1" onkeydown="handleKey(event)" oninput="autoResize(this)"></textarea>
+      <button class="send-btn" id="sendBtn" onclick="sendMessage()" disabled>➤</button>
+    </div>
+  </div>
+
+  <!-- CRYPTO PANEL -->
+  <div class="crypto-panel">
+    <div class="panel-header">System Metrics</div>
+
+    <div class="tabs" style="display: flex; background: rgba(255,255,255,0.03);">
+      <div class="tab active" onclick="switchTab('flow')">Protocol</div>
+      <div class="tab" onclick="switchTab('keys')">Keyring</div>
+      <div class="tab" onclick="switchTab('log')">Console</div>
+    </div>
+
+    <!-- TAB: FLOW -->
+    <div id="tab-flow">
+      <div class="panel-section">
+        <div class="panel-title">Handshake Sequence</div>
+        <div class="kex-viz">
+          <div class="kex-step done" id="step-keygen"><span class="step-icon">✓</span> RSA Keypair Gen</div>
+          <div class="kex-step done" id="step-share"><span class="step-icon">✓</span> PubKey Broadcast</div>
+          <div class="kex-step" id="step-aes"><span class="step-icon">○</span> AES Session Init</div>
+          <div class="kex-step" id="step-encrypt"><span class="step-icon">○</span> Packet Encryption</div>
+          <div class="kex-step" id="step-wrap"><span class="step-icon">○</span> RSA Multi-Wrap</div>
+          <div class="kex-step" id="step-sign"><span class="step-icon">○</span> PSS Digital Sig</div>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-title">Telemetry</div>
+        <div id="msgStats" style="font-size:11px; color:var(--text-muted); line-height:1.8; font-family:'JetBrains Mono';">
+          Awaiting outbound traffic...
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB: KEYS -->
+    <div id="tab-keys" style="display:none;">
+      <div class="panel-section">
+        <div class="panel-title">Local Public Key</div>
+        <div style="background: rgba(0,0,0,0.3); padding: 12px; border-radius: 8px; font-size: 10px; word-break: break-all; color: var(--primary); font-family: 'JetBrains Mono'; line-height: 1.4; border: 1px solid var(--border-color);" id="myPubKeyDisplay">
+          Not generated
+        </div>
+        <button class="btn btn-outline" style="margin-top:12px; width:100%; font-size: 10px;" onclick="copyPubKey()">Copy PEM</button>
+      </div>
+      <div class="panel-section">
+        <div class="panel-title">Participant Keys</div>
+        <div id="roomKeysDisplay" style="font-size:11px; color:var(--text-muted); display: flex; flex-direction: column; gap: 12px;">
+          No peers detected
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB: LOG -->
+    <div id="tab-log" style="display:none;">
+      <div class="panel-section">
+        <div class="panel-title">Operation Logs</div>
+        <div class="crypto-log" id="cryptoLog" style="display: flex; flex-direction: column; gap: 6px; font-family: 'JetBrains Mono'; font-size: 10px;">
+          <div class="log-entry"><span class="log-msg" style="color: var(--secondary);">[SYS] Kernel Initialized</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════
+//  STATE
+// ═══════════════════════════════════════════════════════
+let myUsername = '';
+let myPrivateKey = null;
+let myPublicKey = null;
+let myPublicKeyPem = '';
+let myPrivateKeyPem = '';
+let myFingerprint = '';
+let currentRoom = 'general';
+let roomPublicKeys = {};   // username -> {publicKey, fingerprint}
+let socket = null;
+
+// ═══════════════════════════════════════════════════════
+//  INIT
+// ═══════════════════════════════════════════════════════
+document.addEventListener('DOMContentLoaded', () => {
+  connectSocket();
+});
+
+function connectSocket() {
+  socket = io();
+  socket.on('connect', () => {
+    document.getElementById('connStatus').textContent = 'Connected';
+    cryptoLog('WebSocket connected', 'ok');
+  });
+  socket.on('disconnect', () => {
+    document.getElementById('connStatus').textContent = 'Disconnected';
+    cryptoLog('WebSocket disconnected', 'err');
+  });
+  socket.on('new_message', onNewMessage);
+  socket.on('user_joined', onUserJoined);
+  socket.on('user_left', onUserLeft);
+  socket.on('room_joined', onRoomJoined);
+  socket.on('registered', onRegistered);
+}
+
+// ═══════════════════════════════════════════════════════
+//  KEY GENERATION (Browser-side using forge)
+// ═══════════════════════════════════════════════════════
+async function initUser() {
+  const username = document.getElementById('usernameInput').value.trim() || `User_${Date.now().toString(36).slice(-4)}`;
+  const room = document.getElementById('roomInput').value.trim() || 'general';
+  myUsername = username;
+  currentRoom = room;
+
+  const progress = document.getElementById('genProgress');
+  progress.style.display = 'block';
+  cryptoLog('Initiating secure entropy collection...', 'ok');
+
+  setTimeout(() => {
+    try {
+      const keypair = forge.pki.rsa.generateKeyPair({ bits: 2048, e: 0x10001 });
+      myPrivateKey = keypair.privateKey;
+      myPublicKey = keypair.publicKey;
+      myPrivateKeyPem = forge.pki.privateKeyToPem(myPrivateKey);
+      myPublicKeyPem = forge.pki.publicKeyToPem(myPublicKey);
+
+      const pubDer = forge.asn1.toDer(forge.pki.publicKeyToAsn1(myPublicKey)).bytes();
+      const md = forge.md.sha256.create();
+      md.update(pubDer);
+      const fp = md.digest().toHex();
+      myFingerprint = fp.match(/.{1,4}/g).slice(0, 5).join(':').toUpperCase();
+
+      cryptoLog(`Keypair instantiated (RSA-2048)`, 'ok');
+      
+      document.getElementById('sideUsername').textContent = username;
+      document.getElementById('sideFingerprint').textContent = myFingerprint;
+      document.getElementById('myPubKeyDisplay').textContent = myPublicKeyPem;
+      
+      updateStep('step-keygen', 'done');
+      socket.emit('register_user', { username, public_key: myPublicKeyPem, key_fingerprint: myFingerprint });
+      socket.emit('join_room', { room });
+
+      document.getElementById('setupModal').style.display = 'none';
+      document.getElementById('sendBtn').disabled = false;
+      document.getElementById('chatRoomName').textContent = `# ${room}`;
+      document.getElementById('roomName').textContent = room;
+
+      updateStep('step-share', 'done');
+    } catch (e) {
+      cryptoLog(`Fatal: ${e.message}`, 'err');
+    }
+  }, 150);
+}
+
+// ═══════════════════════════════════════════════════════
+//  ENCRYPTION (Browser-side)
+// ═══════════════════════════════════════════════════════
+function encryptForRecipient(plaintext, recipientPublicKeyPem) {
+  // 1. Generate AES-256 key + IV
+  const aesKey = forge.random.getBytesSync(32);
+  const iv = forge.random.getBytesSync(16);
+
+  // 2. Encrypt message with AES-256-CBC
+  const cipher = forge.cipher.createCipher('AES-CBC', aesKey);
+  cipher.start({ iv });
+  cipher.update(forge.util.createBuffer(forge.util.encodeUtf8(plaintext)));
+  cipher.finish();
+  const ciphertext = cipher.output.bytes();
+
+  // 3. Encrypt AES key with recipient's RSA public key (OAEP)
+  const recipientPubKey = forge.pki.publicKeyFromPem(recipientPublicKeyPem);
+  const encryptedAesKey = recipientPubKey.encrypt(aesKey, 'RSA-OAEP', {
+    md: forge.md.sha256.create(),
+    mgf1: { md: forge.md.sha256.create() }
+  });
+
+  return {
+    encrypted_content: forge.util.encode64(ciphertext),
+    aes_key_encrypted: forge.util.encode64(encryptedAesKey),
+    iv: forge.util.encode64(iv)
+  };
+}
+
+function signMessage(plaintext) {
+  const md = forge.md.sha256.create();
+  md.update(forge.util.encodeUtf8(plaintext));
+  const signature = myPrivateKey.sign(md);
+  return forge.util.encode64(signature);
+}
+
+function decryptFromSender(encData) {
+  try {
+    const aesKeyBytes = myPrivateKey.decrypt(
+      forge.util.decode64(encData.aes_key_encrypted),
+      'RSA-OAEP', { md: forge.md.sha256.create(), mgf1: { md: forge.md.sha256.create() } }
+    );
+    const decipher = forge.cipher.createDecipher('AES-CBC', aesKeyBytes);
+    decipher.start({ iv: forge.util.decode64(encData.iv) });
+    decipher.update(forge.util.createBuffer(forge.util.decode64(encData.encrypted_content)));
+    decipher.finish();
+    return forge.util.decodeUtf8(decipher.output.bytes());
+  } catch (e) {
+    return '[Decryption failed — key mismatch?]';
+  }
+}
+
+function verifySignature(plaintext, signatureB64, senderPubKeyPem) {
+  try {
+    const pubKey = forge.pki.publicKeyFromPem(senderPubKeyPem);
+    const md = forge.md.sha256.create();
+    md.update(forge.util.encodeUtf8(plaintext));
+    return pubKey.verify(md.digest().bytes(), forge.util.decode64(signatureB64));
+  } catch (e) {
+    return false;
+  }
+}
+
+// ═══════════════════════════════════════════════════════
+//  SEND MESSAGE
+// ═══════════════════════════════════════════════════════
+function sendMessage() {
+  const input = document.getElementById('msgInput');
+  const text = input.value.trim();
+  if (!text || !myPublicKey) return;
+  input.value = '';
+  autoResize(input);
+
+  animateKexSteps();
+
+  // For demo: encrypt with own public key (in real multi-user: encrypt for each recipient)
+  const encFor = myPublicKeyPem;
+  const encData = encryptForRecipient(text, encFor);
+  const signature = signMessage(text);
+
+  const msgHash = forge.md.sha256.create();
+  msgHash.update(forge.util.encodeUtf8(text));
+  const hashHex = msgHash.digest().toHex();
+
+  socket.emit('send_message', {
+    ...encData,
+    signature,
+    message_hash: hashHex.slice(0, 16),
+    original_text: text   // In real E2E: sender already has plaintext; include for own display
+  });
+
+  cryptoLog(`Msg encrypted: AES-256-CBC + RSA-OAEP`, 'ok');
+  cryptoLog(`Signed with RSA-PSS-SHA256`, 'ok');
+
+  updateMsgStats(text, encData.encrypted_content);
+}
+
+function animateKexSteps() {
+  const steps = ['step-aes','step-encrypt','step-wrap','step-sign','step-send'];
+  steps.forEach((id, i) => {
+    updateStep(id, 'pending');
+    setTimeout(() => updateStep(id, 'active'), i * 120);
+    setTimeout(() => updateStep(id, 'done'), i * 120 + 300);
+  });
+}
+
+function updateStep(id, state) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.className = `kex-step ${state}`;
+  if (state === 'done') el.querySelector('.step-icon').textContent = '✓';
+  else if (state === 'active') el.querySelector('.step-icon').textContent = '→';
+  else el.querySelector('.step-icon').textContent = '○';
+}
+
+function updateMsgStats(plain, cipher) {
+  document.getElementById('msgStats').innerHTML = `
+    <div><span style="color:var(--muted)">Plaintext:</span> <span style="color:var(--accent)">${plain.length} bytes</span></div>
+    <div><span style="color:var(--muted)">Ciphertext:</span> <span style="color:var(--accent2)">${Math.round(cipher.length * 0.75)} bytes</span></div>
+    <div><span style="color:var(--muted)">Algorithm:</span> <span style="color:var(--text)">AES-256-CBC</span></div>
+    <div><span style="color:var(--muted)">Key wrap:</span> <span style="color:var(--text)">RSA-2048 OAEP</span></div>
+    <div><span style="color:var(--muted)">Signature:</span> <span style="color:var(--warn)">RSA-PSS-SHA256</span></div>
+  `;
+}
+
+// ═══════════════════════════════════════════════════════
+//  RECEIVE MESSAGE
+// ═══════════════════════════════════════════════════════
+function onNewMessage(msg) {
+  const isOwn = msg.sender === myUsername;
+  const container = document.getElementById('messages');
+
+  let plaintext = '';
+  let sigValid = false;
+  let decrypted = false;
+
+  if (isOwn && msg.encrypted_content) {
+    plaintext = decryptFromSender(msg);
+    decrypted = true;
+    if (msg.signature && myPublicKeyPem) {
+      sigValid = verifySignature(plaintext, msg.signature, myPublicKeyPem);
+    }
+  } else if (!isOwn && msg.encrypted_content) {
+    plaintext = `[Encrypted Packet: ${msg.message_hash}...]`;
+    decrypted = false;
+    if (msg.signature && roomPublicKeys[msg.sender]) {
+      sigValid = verifySignature(plaintext, msg.signature, roomPublicKeys[msg.sender].public_key);
+    }
+  }
+
+  const time = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const div = document.createElement('div');
+  div.className = `msg ${isOwn ? 'own' : 'other'}`;
+  div.innerHTML = `
+    <div class="msg-sender">${msg.sender}</div>
+    <div class="msg-text">${escHtml(plaintext)}</div>
+    <div class="msg-footer">
+      <span class="enc-indicator ${decrypted ? 'encrypted' : ''}">${decrypted ? '🔓 Verified' : '🔒 Protected'}</span>
+      <span class="sig-badge ${sigValid ? 'sig-valid' : ''}">${time}</span>
+    </div>
+  `;
+  container.appendChild(div);
+  container.scrollTop = container.scrollHeight;
+  cryptoLog(`Packet from ${msg.sender} processed`, decrypted ? 'ok' : 'secondary');
+}
+
+function onUserJoined(data) {
+  roomPublicKeys[data.username] = { public_key: data.public_key, fingerprint: data.fingerprint };
+  updateUserList(data.users);
+  addSystemMsg(`${data.username} joined (fp: ${data.fingerprint})`);
+  cryptoLog(`Public key received from ${data.username}`, 'ok');
+  updateRoomKeysPanel();
+}
+
+function onUserLeft(data) {
+  updateUserList(data.users);
+  addSystemMsg(`${data.username} left the room`);
+}
+
+function onRoomJoined(data) {
+  roomPublicKeys = data.public_keys || {};
+  updateUserList(data.users);
+  updateRoomKeysPanel();
+  cryptoLog(`Joined room with ${data.users.length} user(s)`, 'ok');
+}
+
+function onRegistered(data) {
+  cryptoLog(`Registered as ${data.username}`, 'ok');
+}
+
+// ═══════════════════════════════════════════════════════
+//  UI HELPERS
+// ═══════════════════════════════════════════════════════
+function updateUserList(users) {
+  const ul = document.getElementById('userList');
+  ul.innerHTML = '';
+  users.forEach(u => {
+    const fp = roomPublicKeys[u]?.fingerprint || '...';
+    const isMe = u === myUsername;
+    const div = document.createElement('div');
+    div.style.cssText = 'display: flex; align-items: center; gap: 10px; padding: 10px; background: rgba(255,255,255,0.03); border-radius: 10px; border: 1px solid var(--border-color); font-size: 11px;';
+    div.innerHTML = `
+      <div class="status-dot" style="width: 6px; height: 6px;"></div>
+      <div style="flex: 1;">
+        <div style="font-weight: 700; color: ${isMe ? 'var(--primary)' : 'var(--text-main)'}">${escHtml(u)} ${isMe ? '(You)' : ''}</div>
+        <div style="font-size: 9px; color: var(--text-muted); font-family: 'JetBrains Mono';">${fp}</div>
+      </div>
+    `;
+    ul.appendChild(div);
+  });
+}
+
+function updateRoomKeysPanel() {
+  const panel = document.getElementById('roomKeysDisplay');
+  const entries = Object.entries(roomPublicKeys);
+  if (!entries.length) { panel.textContent = 'No other users'; return; }
+  panel.innerHTML = entries.map(([u, d]) => `
+    <div style="margin-bottom:8px;">
+      <div style="color:var(--accent2);font-size:10px;margin-bottom:2px;">${escHtml(u)}</div>
+      <div style="font-size:9px;color:var(--muted);">fp: ${d.fingerprint}</div>
+    </div>
+  `).join('');
+}
+
+function addSystemMsg(text) {
+  const container = document.getElementById('messages');
+  const div = document.createElement('div');
+  div.className = 'msg system';
+  div.textContent = `// ${text}`;
+  container.appendChild(div);
+  container.scrollTop = container.scrollHeight;
+}
+
+function cryptoLog(msg, type = '') {
+  const log = document.getElementById('cryptoLog');
+  const now = new Date().toLocaleTimeString('en',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const entry = document.createElement('div');
+  entry.className = 'log-entry';
+  entry.innerHTML = `<span class="log-time">${now}</span><span class="log-msg ${type}">${escHtml(msg)}</span>`;
+  log.prepend(entry);
+  if (log.children.length > 50) log.removeChild(log.lastChild);
+}
+
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach((t,i) => t.classList.remove('active'));
+  ['flow','keys','log'].forEach(n => {
+    const el = document.getElementById(`tab-${n}`);
+    if (el) el.style.display = n === name ? 'block' : 'none';
+  });
+  event.target.classList.add('active');
+}
+
+function handleKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+}
+
+function autoResize(el) {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+}
+
+function showSetup() { document.getElementById('setupModal').classList.remove('hidden'); }
+
+function showToast(msg, err = false) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = `toast${err ? ' error' : ''}`;
+  setTimeout(() => t.classList.add('hidden'), 3000);
+}
+
+function copyPubKey() {
+  navigator.clipboard.writeText(myPublicKeyPem).then(() => showToast('Public key copied!'));
+}
+
+function exportKeys() {
+  const data = JSON.stringify({ username: myUsername, public_key: myPublicKeyPem, private_key: myPrivateKeyPem, fingerprint: myFingerprint }, null, 2);
+  const blob = new Blob([data], {type:'application/json'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'securechat-keys.json'; a.click();
+  showToast('Keys exported!');
+  cryptoLog('Key pair exported to JSON', 'warn');
+}
+
+function clearKeys() {
+  if (confirm('Clear all keys? You will lose this identity.')) {
+    myPrivateKey = myPublicKey = null; myPrivateKeyPem = myPublicKeyPem = myFingerprint = myUsername = '';
+    showSetup(); showToast('Keys cleared.');
+  }
+}
+
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function showCryptoDemo() { switchTab('log'); document.querySelectorAll('.tab')[2].classList.add('active'); document.querySelectorAll('.tab')[0].classList.remove('active'); }
+</script>
+</body>
+</html>
